@@ -1,7 +1,9 @@
 package com.flipkart.inventory;
 
 import com.flipkart.inventory.dto.CreateReservationRequest;
+import com.flipkart.inventory.dto.ReservationItemRequest;
 import com.flipkart.inventory.dto.ReservationResponse;
+import java.util.List;
 import com.flipkart.inventory.model.InventoryRow;
 import com.flipkart.inventory.model.ReservationStatus;
 import com.flipkart.inventory.repository.InventoryRepository;
@@ -48,7 +50,9 @@ class ReservationSlice1IntegrationTest {
     void reserveAndConfirmSingleItem() {
         inventoryRepository.insertStock("WH-1", "ITEM-1", 10, 0);
 
-        CreateReservationRequest request = new CreateReservationRequest("USER-1", "WH-1", "ITEM-1", 3);
+        CreateReservationRequest request = new CreateReservationRequest(
+                "USER-1", "WH-1", List.of(new ReservationItemRequest("ITEM-1", 3))
+        );
         ResponseEntity<ReservationResponse> reserveResp = restTemplate.postForEntity(
                 "/reservations", request, ReservationResponse.class
         );
@@ -83,7 +87,9 @@ class ReservationSlice1IntegrationTest {
     void reserveFailsWhenInsufficientStock() {
         inventoryRepository.insertStock("WH-1", "ITEM-2", 2, 0);
 
-        CreateReservationRequest request = new CreateReservationRequest("USER-1", "WH-1", "ITEM-2", 5);
+        CreateReservationRequest request = new CreateReservationRequest(
+                "USER-1", "WH-1", List.of(new ReservationItemRequest("ITEM-2", 5))
+        );
         ResponseEntity<String> reserveResp = restTemplate.postForEntity(
                 "/reservations", request, String.class
         );
@@ -102,7 +108,9 @@ class ReservationSlice1IntegrationTest {
     void confirmFailsWhenAlreadyConfirmed() {
         inventoryRepository.insertStock("WH-1", "ITEM-3", 5, 0);
 
-        CreateReservationRequest request = new CreateReservationRequest("USER-1", "WH-1", "ITEM-3", 1);
+        CreateReservationRequest request = new CreateReservationRequest(
+                "USER-1", "WH-1", List.of(new ReservationItemRequest("ITEM-3", 1))
+        );
         ReservationResponse held = restTemplate.postForEntity(
                 "/reservations", request, ReservationResponse.class
         ).getBody();
