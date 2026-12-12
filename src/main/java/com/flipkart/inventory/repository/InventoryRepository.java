@@ -32,6 +32,23 @@ public class InventoryRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<InventoryRow> findByWarehouseAndItemForUpdate(String warehouseId, String itemId) {
+        String sql = """
+                SELECT id, warehouse_id, item_id, available_qty, reserved_qty
+                FROM inventory
+                WHERE warehouse_id = ? AND item_id = ?
+                FOR UPDATE
+                """;
+        List<InventoryRow> rows = jdbcTemplate.query(sql, (rs, rowNum) -> new InventoryRow(
+                rs.getLong("id"),
+                rs.getString("warehouse_id"),
+                rs.getString("item_id"),
+                rs.getInt("available_qty"),
+                rs.getInt("reserved_qty")
+        ), warehouseId, itemId);
+        return rows.stream().findFirst();
+    }
+
     public int reserveStock(String warehouseId, String itemId, int quantity) {
         String sql = """
                 UPDATE inventory

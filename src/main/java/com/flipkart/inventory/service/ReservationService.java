@@ -1,19 +1,28 @@
 package com.flipkart.inventory.service;
 
 import com.flipkart.inventory.dto.CreateReservationRequest;
+import com.flipkart.inventory.dto.ReservationItemRequest;
 import com.flipkart.inventory.dto.ReservationResponse;
+import com.flipkart.inventory.event.ReservationEvent;
+import com.flipkart.inventory.event.ReservationEventType;
 import com.flipkart.inventory.exception.InsufficientStockException;
 import com.flipkart.inventory.exception.InvalidReservationStateException;
 import com.flipkart.inventory.exception.ReservationNotFoundException;
+import com.flipkart.inventory.model.InventoryRow;
 import com.flipkart.inventory.model.Reservation;
 import com.flipkart.inventory.model.ReservationItem;
 import com.flipkart.inventory.model.ReservationStatus;
 import com.flipkart.inventory.repository.InventoryRepository;
 import com.flipkart.inventory.repository.ReservationRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Service
@@ -21,24 +30,44 @@ public class ReservationService {
 
     private final InventoryRepository inventoryRepository;
     private final ReservationRepository reservationRepository;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     public ReservationService(InventoryRepository inventoryRepository,
-                              ReservationRepository reservationRepository) {
+                              ReservationRepository reservationRepository,
+                              ApplicationEventPublisher applicationEventPublisher) {
         this.inventoryRepository = inventoryRepository;
         this.reservationRepository = reservationRepository;
+        this.applicationEventPublisher = applicationEventPublisher;
     }
 
     @Transactional
     public ReservationResponse createReservation(CreateReservationRequest request) {
-        int updated = inventoryRepository.reserveStock(
-                request.warehouseId(),
-                request.itemId(),
-                request.quantity()
-        );
-        if (updated == 0) {
-            throw new InsufficientStockException(
-                    "Insufficient stock for item " + request.itemId() + " in warehouse " + request.warehouseId()
-            );
+        // Canonicalize and sort by itemId within the warehouse to prevent circular deadlocks.
+        Map<String, Integer> sortedItems = new TreeMap<>();
+        for (ReservationItemRequest item : request.items()) {
+            sortedItems.merge(item.itemId(), item.quantity(), Integer::sum);
+        }
+
+        for (Map.Entry<String, Integer> entry : sortedItems.entrySet()) {
+            String itemId = entry.getKey();
+            int qty = entry.getValue();
+
+            InventoryRow row = inventoryRepository.findByWarehouseAndItemForUpdate(request.warehouseId(), itemId)
+                    .orElseThrow(() -> new InsufficientStockException(
+                            "Insufficient stock for item " + itemId + " in warehouse " + request.warehouseId()
+                    ));
+            if (row.availableQty() < qty) {
+                throw new InsufficientStockException(
+                        "Insufficient stock for item " + itemId + " in warehouse " + request.warehouseId()
+                );
+            }
+
+            int updated = inventoryRepository.reserveStock(request.warehouseId(), itemId, qty);
+            if (updated == 0) {
+                throw new InsufficientStockException(
+                        "Insufficient stock for item " + itemId + " in warehouse " + request.warehouseId()
+                );
+            }
         }
 
         String reservationId = UUID.randomUUID().toString();
@@ -48,14 +77,29 @@ public class ReservationService {
                 request.warehouseId(),
                 ReservationStatus.HELD
         );
-        reservationRepository.insertReservationItem(reservationId, request.itemId(), request.quantity());
+
+        List<ReservationItem> reservedItems = new ArrayList<>(sortedItems.size());
+        for (Map.Entry<String, Integer> entry : sortedItems.entrySet()) {
+            reservationRepository.insertReservationItem(reservationId, entry.getKey(), entry.getValue());
+            reservedItems.add(new ReservationItem(entry.getKey(), entry.getValue()));
+        }
+
+        applicationEventPublisher.publishEvent(new ReservationEvent(
+                ReservationEventType.RESERVATION_CREATED,
+                reservationId,
+                request.userId(),
+                request.warehouseId(),
+                ReservationStatus.HELD,
+                reservedItems,
+                Instant.now()
+        ));
 
         return new ReservationResponse(
                 reservationId,
                 request.userId(),
                 request.warehouseId(),
                 ReservationStatus.HELD,
-                List.of(new ReservationItem(request.itemId(), request.quantity()))
+                reservedItems
         );
     }
 
@@ -93,6 +137,16 @@ public class ReservationService {
                 );
             }
         }
+
+        applicationEventPublisher.publishEvent(new ReservationEvent(
+                ReservationEventType.RESERVATION_CONFIRMED,
+                reservation.id(),
+                reservation.userId(),
+                reservation.warehouseId(),
+                ReservationStatus.CONFIRMED,
+                reservation.items(),
+                Instant.now()
+        ));
 
         return new ReservationResponse(
                 reservation.id(),
