@@ -1,0 +1,57 @@
+### 1. Batched Cart Availability Check (Covering Index)
+POST http://localhost:8080/inventory/availability
+Content-Type: application/json
+
+{
+  "warehouseId": "WH-BLR-1",
+  "items": [
+    { "itemId": "SKU-PHONE-15", "quantity": 2 },
+    { "itemId": "SKU-CASE-BLK", "quantity": 3 },
+    { "itemId": "SKU-MISSING", "quantity": 1 }
+  ]
+}
+
+### 2. Create Multi-Item Reservation Lease (201 Created -> HELD)
+POST http://localhost:8080/reservations
+Content-Type: application/json
+
+{
+  "userId": "user-42",
+  "warehouseId": "WH-BLR-1",
+  "items": [
+    { "itemId": "SKU-PHONE-15", "quantity": 2 },
+    { "itemId": "SKU-CASE-BLK", "quantity": 3 }
+  ]
+}
+
+### 3. Get Reservation by ID (200 OK)
+GET http://localhost:8080/reservations/{{reservationId}}
+
+### 4. Confirm Reservation (200 OK -> CONFIRMED)
+POST http://localhost:8080/reservations/{{reservationId}}/confirm
+
+### 5. Re-Confirm Already Confirmed Reservation (409 Conflict)
+POST http://localhost:8080/reservations/{{reservationId}}/confirm
+
+### 6. Create Reservation with Insufficient Stock (409 Conflict + Atomic Rollback)
+POST http://localhost:8080/reservations
+Content-Type: application/json
+
+{
+  "userId": "user-99",
+  "warehouseId": "WH-BLR-1",
+  "items": [
+    { "itemId": "SKU-CASE-BLK", "quantity": 2 },
+    { "itemId": "SKU-PHONE-15", "quantity": 99 }
+  ]
+}
+
+### 7. Create Reservation with Empty Items (400 Bad Request)
+POST http://localhost:8080/reservations
+Content-Type: application/json
+
+{
+  "userId": "user-99",
+  "warehouseId": "WH-BLR-1",
+  "items": []
+}
