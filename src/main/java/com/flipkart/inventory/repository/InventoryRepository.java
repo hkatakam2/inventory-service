@@ -4,7 +4,11 @@ import com.flipkart.inventory.model.InventoryRow;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -30,6 +34,32 @@ public class InventoryRepository {
                 rs.getInt("reserved_qty")
         ), warehouseId, itemId);
         return rows.stream().findFirst();
+    }
+
+    public Map<String, Integer> findAvailableQuantitiesBatch(String warehouseId, Collection<String> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<String> distinctIds = itemIds.stream().distinct().toList();
+        String placeholders = String.join(", ", Collections.nCopies(distinctIds.size(), "?"));
+        String sql = """
+                SELECT item_id, available_qty
+                FROM inventory
+                WHERE warehouse_id = ? AND item_id IN (%s)
+                """.formatted(placeholders);
+
+        Object[] params = new Object[distinctIds.size() + 1];
+        params[0] = warehouseId;
+        for (int i = 0; i < distinctIds.size(); i++) {
+            params[i + 1] = distinctIds.get(i);
+        }
+
+        Map<String, Integer> quantities = new HashMap<>(distinctIds.size());
+        jdbcTemplate.query(sql, rs -> {
+            quantities.put(rs.getString("item_id"), rs.getInt("available_qty"));
+        }, params);
+        return quantities;
     }
 
     public Optional<InventoryRow> findByWarehouseAndItemForUpdate(String warehouseId, String itemId) {
