@@ -12,3 +12,9 @@ inventory:
   kafka:
     enabled: false
     topic: inventory.reservation.events
+  reservation:
+    lease-duration: 10m
+  expiry:
+    enabled: true
+    fixed-delay-ms: 30000
+    batch-size: 100

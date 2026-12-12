@@ -68,6 +68,16 @@ public class InventoryRepository {
         return jdbcTemplate.update(sql, quantity, warehouseId, itemId, quantity);
     }
 
+    public int releaseReservedStock(String warehouseId, String itemId, int quantity) {
+        String sql = """
+                UPDATE inventory
+                SET available_qty = available_qty + ?,
+                    reserved_qty = reserved_qty - ?
+                WHERE warehouse_id = ? AND item_id = ? AND reserved_qty >= ?
+                """;
+        return jdbcTemplate.update(sql, quantity, quantity, warehouseId, itemId, quantity);
+    }
+
     public void insertStock(String warehouseId, String itemId, int availableQty, int reservedQty) {
         String sql = """
                 INSERT INTO inventory (warehouse_id, item_id, available_qty, reserved_qty)

@@ -14,10 +14,12 @@ import com.flipkart.inventory.model.ReservationItem;
 import com.flipkart.inventory.model.ReservationStatus;
 import com.flipkart.inventory.repository.InventoryRepository;
 import com.flipkart.inventory.repository.ReservationRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,13 +33,16 @@ public class ReservationService {
     private final InventoryRepository inventoryRepository;
     private final ReservationRepository reservationRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final Duration leaseDuration;
 
     public ReservationService(InventoryRepository inventoryRepository,
                               ReservationRepository reservationRepository,
-                              ApplicationEventPublisher applicationEventPublisher) {
+                              ApplicationEventPublisher applicationEventPublisher,
+                              @Value("${inventory.reservation.lease-duration:10m}") Duration leaseDuration) {
         this.inventoryRepository = inventoryRepository;
         this.reservationRepository = reservationRepository;
         this.applicationEventPublisher = applicationEventPublisher;
+        this.leaseDuration = leaseDuration;
     }
 
     @Transactional
@@ -71,11 +76,13 @@ public class ReservationService {
         }
 
         String reservationId = UUID.randomUUID().toString();
+        Instant expiresAt = Instant.now().plus(leaseDuration);
         reservationRepository.insertReservation(
                 reservationId,
                 request.userId(),
                 request.warehouseId(),
-                ReservationStatus.HELD
+                ReservationStatus.HELD,
+                expiresAt
         );
 
         List<ReservationItem> reservedItems = new ArrayList<>(sortedItems.size());
@@ -99,6 +106,7 @@ public class ReservationService {
                 request.userId(),
                 request.warehouseId(),
                 ReservationStatus.HELD,
+                expiresAt,
                 reservedItems
         );
     }
@@ -153,8 +161,50 @@ public class ReservationService {
                 reservation.userId(),
                 reservation.warehouseId(),
                 ReservationStatus.CONFIRMED,
+                reservation.expiresAt(),
                 reservation.items()
         );
+    }
+
+    @Transactional
+    public boolean expireReservation(String reservationId) {
+        // Idempotent state guard: only one concurrent caller can win HELD -> EXPIRED.
+        int updated = reservationRepository.updateStatus(
+                reservationId,
+                ReservationStatus.HELD,
+                ReservationStatus.EXPIRED
+        );
+        if (updated == 0) {
+            return false;
+        }
+
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new ReservationNotFoundException("Reservation not found: " + reservationId));
+
+        for (ReservationItem item : reservation.items()) {
+            int released = inventoryRepository.releaseReservedStock(
+                    reservation.warehouseId(),
+                    item.itemId(),
+                    item.quantity()
+            );
+            if (released == 0) {
+                throw new IllegalStateException(
+                        "Reserved stock missing for item " + item.itemId() + " in warehouse " + reservation.warehouseId()
+                );
+            }
+        }
+
+        applicationEventPublisher.publishEvent(new ReservationEvent(
+                ReservationEventType.RESERVATION_EXPIRED,
+                reservation.id(),
+                reservation.userId(),
+                reservation.warehouseId(),
+                ReservationStatus.EXPIRED,
+                reservation.items(),
+                Instant.now()
+        ));
+
+        return true;
     }
 
     @Transactional(readOnly = true)
@@ -167,6 +217,7 @@ public class ReservationService {
                 reservation.userId(),
                 reservation.warehouseId(),
                 reservation.status(),
+                reservation.expiresAt(),
                 reservation.items()
         );
     }

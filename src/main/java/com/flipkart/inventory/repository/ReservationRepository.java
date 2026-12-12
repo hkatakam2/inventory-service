@@ -6,6 +6,8 @@ import com.flipkart.inventory.model.ReservationStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,12 +20,12 @@ public class ReservationRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public void insertReservation(String id, String userId, String warehouseId, ReservationStatus status) {
+    public void insertReservation(String id, String userId, String warehouseId, ReservationStatus status, Instant expiresAt) {
         String sql = """
-                INSERT INTO reservations (id, user_id, warehouse_id, status)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO reservations (id, user_id, warehouse_id, status, expires_at)
+                VALUES (?, ?, ?, ?, ?)
                 """;
-        jdbcTemplate.update(sql, id, userId, warehouseId, status.name());
+        jdbcTemplate.update(sql, id, userId, warehouseId, status.name(), Timestamp.from(expiresAt));
     }
 
     public void insertReservationItem(String reservationId, String itemId, int quantity) {
@@ -36,7 +38,7 @@ public class ReservationRepository {
 
     public Optional<Reservation> findById(String reservationId) {
         String reservationSql = """
-                SELECT id, user_id, warehouse_id, status
+                SELECT id, user_id, warehouse_id, status, expires_at
                 FROM reservations
                 WHERE id = ?
                 """;
@@ -45,6 +47,7 @@ public class ReservationRepository {
                 rs.getString("user_id"),
                 rs.getString("warehouse_id"),
                 ReservationStatus.valueOf(rs.getString("status")),
+                rs.getTimestamp("expires_at").toInstant(),
                 List.of()
         ), reservationId);
 
@@ -69,6 +72,7 @@ public class ReservationRepository {
                 header.userId(),
                 header.warehouseId(),
                 header.status(),
+                header.expiresAt(),
                 items
         ));
     }
@@ -80,5 +84,16 @@ public class ReservationRepository {
                 WHERE id = ? AND status = ?
                 """;
         return jdbcTemplate.update(sql, newStatus.name(), reservationId, expectedCurrentStatus.name());
+    }
+
+    public List<String> findExpiredHeldReservationIds(Instant now, int batchSize) {
+        String sql = """
+                SELECT id
+                FROM reservations
+                WHERE status = 'HELD' AND expires_at <= ?
+                ORDER BY expires_at ASC
+                LIMIT ?
+                """;
+        return jdbcTemplate.queryForList(sql, String.class, Timestamp.from(now), batchSize);
     }
 }
